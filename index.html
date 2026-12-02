@@ -8,7 +8,7 @@
     <!-- Libraries -->
     <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
     <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
     <script src="https://cdn.jsdelivr.net/npm/@turf/turf@6/turf.min.js"></script>
 
@@ -167,7 +167,7 @@
             </table>
         </div>
     </div>
-    <div id="map-panel"><div id="map-loader" id="lbl-calculating">⌛ Đang tính toán...</div><div id="map"></div></div>
+    <div id="map-panel"><div id="map-loader">⌛ Đang tính toán...</div><div id="map"></div></div>
 </div>
 
 <script>
@@ -306,8 +306,11 @@
     const SUPABASE_URL = 'https://mrqldgycwovpbmzdeuyz.supabase.co';
     const SUPABASE_ANON_KEY = 'sb_publishable_itZfZBVw7bxE184tGh7x8A_0_r-QB5p'; 
     const supabaseClient = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+
     const MAP_BUCKET = 'mappingdata';
-    const FILE_ROUTE = 'sumDMSraw.xlsx'; 
+    const MAP_ZIP_FILE = 'bando.zip';
+    const DATA_ZIP_FILE = 'sumDMSraw.zip';
+    const DATA_JSON_FILE = 'sumDMSraw.json';
     const GEOJSON_SCAN = 'gadm41_VNM_3.json'; 
     const GEOJSON_PROV = 'gadm41_VNM_1.json'; 
     const GEOJSON_DIST = 'gadm41_VNM_2.json'; 
@@ -372,10 +375,36 @@
         }
     }
 
-    async function fetchSupabaseGeoJSON(fileName) {
-        const { data: urlData, error } = await supabaseClient.storage.from(MAP_BUCKET).createSignedUrls([fileName], 60);
-        if (error || !urlData || urlData.length === 0 || urlData[0].error) throw new Error("Permission Denied");
-        let res = await fetch(urlData[0].signedUrl); return await res.json();
+    // --- ZIP HELPERS (Tải từ bucket mappingdata) ---
+    async function fetchSupabaseZip(fileName) {
+        const { data, error } = await supabaseClient.storage.from(MAP_BUCKET).createSignedUrl(fileName, 60);
+        if (error || !data?.signedUrl) {
+            throw new Error(`Không thể tạo link tải ${fileName} từ bucket ${MAP_BUCKET}: ${error ? error.message : 'Unknown error'}`);
+        }
+        const res = await fetch(data.signedUrl);
+        if (!res.ok) {
+            throw new Error(`Lỗi tải ${fileName} (HTTP ${res.status})`);
+        }
+        const buffer = await res.arrayBuffer();
+        return await JSZip.loadAsync(buffer);
+    }
+
+    async function readJsonFromZip(zip, targetFileName, zipLabel, fallbackFirstJson = false) {
+        let entry = zip.file(targetFileName);
+        if (!entry) {
+            const escaped = targetFileName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+            const matches = zip.file(new RegExp(`(^|/)${escaped}$`, 'i'));
+            if (matches && matches.length > 0) entry = matches[0];
+        }
+        if (!entry && fallbackFirstJson) {
+            const anyJson = zip.file(/\.json$/i);
+            if (anyJson && anyJson.length > 0) entry = anyJson[0];
+        }
+        if (!entry) {
+            throw new Error(`Không tìm thấy file ${targetFileName} bên trong ${zipLabel}`);
+        }
+        const text = await entry.async('string');
+        return JSON.parse(text);
     }
 
     // --- Helper Get Lọc Tháng ---
@@ -391,17 +420,18 @@
         document.getElementById('loading-overlay').style.display = 'flex';
 
         try {
-            if (!masterGeoJSON3) {
-                updateLoadingUI("Đang tải dữ liệu Bản đồ...", 10);
-                masterGeoJSON3 = await fetchSupabaseGeoJSON(GEOJSON_SCAN);
-            }
-            if (!districtGeoData) {
-                updateLoadingUI("Đang tải dữ liệu Quận/Huyện...", 30);
-                districtGeoData = await fetchSupabaseGeoJSON(GEOJSON_DIST);
-            }
-            if (!provinceGeoData) {
-                updateLoadingUI("Đang tải dữ liệu Phường xã...", 50);
-                provinceGeoData = await fetchSupabaseGeoJSON(GEOJSON_PROV);
+            if (!masterGeoJSON3 || !districtGeoData || !provinceGeoData) {
+                updateLoadingUI("Đang tải bản đồ (bando.zip)...", 15);
+                const mapZip = await fetchSupabaseZip(MAP_ZIP_FILE);
+
+                updateLoadingUI("Đang giải nén bản đồ Phường/Xã...", 30);
+                masterGeoJSON3 = await readJsonFromZip(mapZip, GEOJSON_SCAN, MAP_ZIP_FILE);
+
+                updateLoadingUI("Đang giải nén bản đồ Quận/Huyện...", 45);
+                districtGeoData = await readJsonFromZip(mapZip, GEOJSON_DIST, MAP_ZIP_FILE);
+
+                updateLoadingUI("Đang giải nén bản đồ Tỉnh/Thành...", 55);
+                provinceGeoData = await readJsonFromZip(mapZip, GEOJSON_PROV, MAP_ZIP_FILE);
             }
 
             let gadmLookupExact = {};
@@ -418,27 +448,49 @@
                 gadmLookupNorm[`${normalizeAdminName(p)}|${normalizeAdminName(d)}|${normalizeAdminName(w)}`] = true;
             });
 
-            updateLoadingUI("Đang đọc dữ liệu hệ thống...", 70);
-            const { data: excelUrl, error: excelError } = await supabaseClient.storage.from(MAP_BUCKET).createSignedUrls([FILE_ROUTE], 60);
-            if (excelError || !excelUrl || excelUrl.length === 0 || excelUrl[0].error) throw new Error("Lỗi tải Excel");
+            updateLoadingUI("Đang tải & giải nén sumDMSraw.zip...", 70);
+            const dataZip = await fetchSupabaseZip(DATA_ZIP_FILE);
+            const rawJson = await readJsonFromZip(dataZip, DATA_JSON_FILE, DATA_ZIP_FILE, true);
 
-            let resExcel = await fetch(excelUrl[0].signedUrl);
-            let arrBuffer = await resExcel.arrayBuffer();
-            let workbook = XLSX.read(arrBuffer, { type: 'array' });
-            let sheetData = XLSX.utils.sheet_to_json(workbook.Sheets[workbook.SheetNames[0]], { header: 1 });
+            // Hỗ trợ cả định dạng compact { cols, rows } và mảng object / mảng 2 chiều
+            const sourceRows = Array.isArray(rawJson) ? rawJson : (Array.isArray(rawJson.rows) ? rawJson.rows : []);
 
             let tempRecords = [];
             let nppSales = {};
-            
-            for (let i = 1; i < sheetData.length; i++) {
-                let row = sheetData[i];
-                if (!row || row.length < 12) continue;
-                let cusCode = row[1] ? String(row[1]).trim() : "";
-                let npp = row[2] ? String(row[2]).trim() : "Khác";
-                let total = parseFloat(row[5]) || 0;
+
+            for (let i = 0; i < sourceRows.length; i++) {
+                let row = sourceRows[i];
+                if (!row) continue;
+
+                let cusCode, npp, month, cat, total, area, prov, dist, ward;
+
+                if (Array.isArray(row)) {
+                    // Định dạng compact 9 cột: [cusCode, npp, month, cat, total, area, prov, dist, ward]
+                    cusCode = row[0] ? String(row[0]).trim() : "";
+                    npp     = row[1] ? String(row[1]).trim() : "Khác";
+                    month   = row[2] ? String(row[2]).trim() : "Khác";
+                    cat     = row[3] ? String(row[3]).trim() : "Khác";
+                    total   = parseFloat(row[4]) || 0;
+                    area    = row[5] ? String(row[5]).trim() : "Khác";
+                    prov    = row[6] ? String(row[6]).trim() : "Chưa rõ";
+                    dist    = row[7] ? String(row[7]).trim() : "Chưa rõ";
+                    ward    = row[8] ? String(row[8]).trim() : "Chưa rõ";
+                } else {
+                    // Fallback nếu JSON là mảng object
+                    cusCode = (row.cusCode ?? row.Cuscode ?? "") ? String(row.cusCode ?? row.Cuscode).trim() : "";
+                    npp     = (row.npp ?? row.NPP) ? String(row.npp ?? row.NPP).trim() : "Khác";
+                    month   = (row.month ?? row.Month) ? String(row.month ?? row.Month).trim() : "Khác";
+                    cat     = (row.cat ?? row.Cat) ? String(row.cat ?? row.Cat).trim() : "Khác";
+                    total   = parseFloat(row.total ?? row.Total) || 0;
+                    area    = (row.area ?? row.Area) ? String(row.area ?? row.Area).trim() : "Khác";
+                    prov    = (row.prov ?? row.Tinhthanhpho) ? String(row.prov ?? row.Tinhthanhpho).trim() : "Chưa rõ";
+                    dist    = (row.dist ?? row.Quanhuyen) ? String(row.dist ?? row.Quanhuyen).trim() : "Chưa rõ";
+                    ward    = (row.ward ?? row.Phuongxa) ? String(row.ward ?? row.Phuongxa).trim() : "Chưa rõ";
+                }
+
                 if (!cusCode || total === 0) continue;
                 nppSales[npp] = (nppSales[npp] || 0) + total;
-                tempRecords.push({row, cusCode, npp, total});
+                tempRecords.push({ cusCode, npp, month, cat, total, area, prov, dist, ward });
             }
 
             const LOW_THRESHOLD = 50000000;
@@ -454,14 +506,13 @@
             updateLoadingUI("Đang chuẩn hóa & Map dữ liệu...", 90);
             
             tempRecords.forEach(t => {
-                let row = t.row;
                 let npp = lowNPPs.has(t.npp) ? "X - " + t.npp : t.npp;
-                let month = row[3] ? String(row[3]).trim() : "Khác";
-                let cat = row[4] ? String(row[4]).trim() : "Khác";
-                let area = row[8] ? String(row[8]).trim() : "Khác";
-                let prov = row[9] ? String(row[9]).trim() : "Chưa rõ";
-                let dist = row[10] ? String(row[10]).trim() : "Chưa rõ";
-                let ward = row[11] ? String(row[11]).trim() : "Chưa rõ";
+                let month = t.month;
+                let cat = t.cat;
+                let area = t.area;
+                let prov = t.prov;
+                let dist = t.dist;
+                let ward = t.ward;
 
                 if (month && month !== "Khác") monthsSet.add(month);
 
@@ -508,7 +559,6 @@
                 msDist = new MultiSelect('ms-distributor', i18n[curLang].all, () => runFilter('dist'));
             }
             
-            // Cập nhật tùy chọn tháng
             msMonth.updateOptions(allUniqueMonths, true);
 
             runFilter(); 
@@ -657,7 +707,7 @@
             
             return { 
                 prov: d.prov, dist: d.dist, normProv: d.normProv, normDist: d.normDist, 
-                cusSet: d.cusOrderedByMonth[latestMonth] || new Set(), // Giữ lại CusSet cho việc sum tổng thể chính xác
+                cusSet: d.cusOrderedByMonth[latestMonth] || new Set(),
                 ordered: d.cusOrderedByMonth[latestMonth] ? d.cusOrderedByMonth[latestMonth].size : 0, 
                 monthRev: d.monthRev, totalRev: d.totalRev, wardsData: wardArr 
             };
@@ -699,20 +749,17 @@
         let uniqueProvs = new Set();
         let uniqueDists = new Set();
         let totalWardsCount = 0;
-        let globalOrderedSet = new Set(); // Để chứa dữ liệu Distinct Cuscode Tổng Khắp Toàn Quốc
+        let globalOrderedSet = new Set();
         let sumTotalRev = 0;
         let sumMonthRev = {};
 
-        // Khởi tạo bộ đếm từng tháng
         displayMonths.forEach(m => sumMonthRev[m] = 0);
 
         rowsData.sort((a, b) => b.totalRev - a.totalRev).forEach((p, index) => {
-            // Cộng dồn cho hàng Tổng
             uniqueProvs.add(p.normProv);
             uniqueDists.add(p.normProv + '|' + p.normDist);
             totalWardsCount += p.wardsData.length;
             
-            // Push distinct code toàn quốc
             if(p.cusSet) p.cusSet.forEach(c => globalOrderedSet.add(c));
             
             sumTotalRev += p.totalRev;
@@ -720,7 +767,7 @@
             let distId = `dist_${index}`; 
             let monthTdsDist = displayMonths.map(m => {
                 let val = p.monthRev[m] || 0;
-                sumMonthRev[m] += val; // Cộng gộp vào tổng tháng
+                sumMonthRev[m] += val;
                 return `<td class="num-right text-green">${formatNumber(val)}</td>`;
             }).join('');
             
@@ -749,7 +796,6 @@
         
         tbody.innerHTML = htmlString; 
 
-        // RENDER HÀNG TỔNG DƯỚI CÙNG (TFOOT)
         let footMonthTds = displayMonths.map(m => `<td class="num-right text-green">${formatNumber(sumMonthRev[m])}</td>`).join('');
         tfoot.innerHTML = `
             <tr>
@@ -784,7 +830,7 @@
 
                 let mapFeatures = masterGeoJSON3.features.filter(f => {
                     let pName = f.properties.COUNTRY || "";
-                    let dName = f.properties.NL_NAME_1 || ""; // Sử dụng NL_NAME_1 cho GADM cấp 3
+                    let dName = f.properties.NL_NAME_1 || "";
                     return normalizeAdminName(pName) === normSelectedProv && normalizeAdminName(dName) === activeDistrictName;
                 }).map(f => {
                     let wName = f.properties.NAME_2 || "Chưa rõ";
@@ -809,7 +855,7 @@
 
                 let mapFeatures = districtGeoData.features.filter(f => f.properties.COUNTRY && normSelectedProvs.includes(normalizeAdminName(f.properties.COUNTRY))).map(f => {
                     let pNorm = normalizeAdminName(f.properties.COUNTRY);
-                    let dName = f.properties.NAME_1 || "Chưa rõ"; // Sử dụng NAME_1 cho GADM cấp 2
+                    let dName = f.properties.NAME_1 || "Chưa rõ";
                     let dNorm = normalizeAdminName(dName);
                     let match = distMapData[`${pNorm}|${dNorm}`];
 
@@ -836,13 +882,13 @@
                 });
 
                 let mapFeatures = provinceGeoData.features.map(f => {
-                    let pName = f.properties.COUNTRY || "Chưa rõ"; // Sử dụng COUNTRY cho GADM cấp 1
+                    let pName = f.properties.COUNTRY || "Chưa rõ";
                     let pNorm = normalizeAdminName(pName);
                     let match = provAgg[pNorm];
 
                     f.properties._mapOrdered = match ? match.ordered : 0; 
                     f.properties._mapTotalRev = match ? match.totalRev : 0;
-                    f.properties._mapLatestRev = match ? (match ? match.latestRev : 0) : 0; 
+                    f.properties._mapLatestRev = match ? match.latestRev : 0; 
                     f.properties._latestMonthLabel = latestMonth;
                     f.properties._mapLabelName = match ? match.realName : pName; 
                     f.properties._mapLabel = `<span style='color:var(--text-muted);'>${langObj.thProv}:</span> <span style='font-size:11px; font-weight:bold;'>${f.properties._mapLabelName}</span>`;
