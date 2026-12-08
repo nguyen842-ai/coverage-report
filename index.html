@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Coverage - Compact & Cascade (Map by Latest Month & Gradient)</title>
+    <title>Coverage Report - Area, Monthly Active Outlets & Excel Export</title>
 
     <!-- Libraries -->
     <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
@@ -11,12 +11,14 @@
     <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
     <script src="https://cdn.jsdelivr.net/npm/@turf/turf@6/turf.min.js"></script>
+    <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
 
     <style>
         :root {
             --bg-main: #F3F6F9; 
             --bg-panel: #FFFFFF;
             --color-primary: #ea580c; 
+            --color-success: #059669;
             --text-main: #1e293b; 
             --text-muted: #64748b; 
             --border-color: #cbd5e1;
@@ -42,13 +44,14 @@
         .filter-item label { font-size: 8px; color: var(--text-muted); font-weight: bold; text-transform: uppercase; }
         
         /* Custom MultiSelect CSS */
-        .ms-container { position: relative; min-width: 130px; font-size: 9px; }
+        .ms-container { position: relative; min-width: 125px; font-size: 9px; }
         .ms-header { background: var(--bg-panel); color: var(--text-main); border: 1px solid var(--border-color); padding: 5px 8px; border-radius: 4px; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; box-shadow: 0 1px 2px rgba(0,0,0,0.05); height: 14px; display: flex; align-items: center; }
-        .ms-options { position: absolute; top: calc(100% + 2px); left: 0; min-width: 100%; background: #fff; border: 1px solid var(--border-color); z-index: 2000; max-height: 250px; display: none; flex-direction: column; box-shadow: 0 4px 12px rgba(0,0,0,0.15); border-radius: 4px; overflow: hidden;}
+        .ms-options { position: absolute; top: calc(100% + 2px); left: 0; min-width: 100%; background: #fff; border: 1px solid var(--border-color); z-index: 2000; max-height: 260px; display: none; flex-direction: column; box-shadow: 0 4px 12px rgba(0,0,0,0.15); border-radius: 4px; overflow: hidden;}
         .ms-options.open { display: flex; }
         .ms-search { padding: 5px; border-bottom: 1px solid var(--border-color); background: #f8fafc; }
         .ms-search input { width: 100%; box-sizing: border-box; font-size: 9px; padding: 4px; border: 1px solid var(--border-color); border-radius: 3px; outline: none; }
         .ms-list { overflow-y: auto; flex: 1; }
+        .ms-group-label { padding: 4px 8px; font-size: 8px; font-weight: 800; text-transform: uppercase; color: var(--color-primary); background: #fff7ed; border-top: 1px solid #fed7aa; border-bottom: 1px solid #fed7aa; position: sticky; top: 0; z-index: 1; }
         .ms-opt { padding: 5px 8px; display: flex; align-items: center; gap: 6px; cursor: pointer; transition: background 0.2s; white-space: nowrap; }
         .ms-opt:hover { background: #e0f2fe; }
         .ms-opt input { cursor: pointer; margin: 0; }
@@ -57,6 +60,10 @@
         .btn-primary:hover:not(:disabled) { background-color: #c2410c; }
         .btn-primary:disabled { background-color: var(--border-color); color: #94a3b8; cursor: not-allowed; box-shadow: none; }
         
+        .btn-success { padding: 6px 10px; background-color: var(--color-success); color: #ffffff; border: none; border-radius: 4px; font-weight: bold; cursor: pointer; height: 26px; font-size: 10px; text-align: center; box-shadow: 0 2px 4px rgba(5, 150, 105, 0.3); transition: background 0.3s; }
+        .btn-success:hover:not(:disabled) { background-color: #047857; }
+        .btn-success:disabled { background-color: var(--border-color); color: #94a3b8; cursor: not-allowed; box-shadow: none; }
+
         .btn-danger { background-color: var(--danger-color); color: #fff; padding: 6px 10px; border: none; border-radius: 4px; font-weight: bold; cursor: pointer; height: 26px; font-size: 10px; box-shadow: 0 2px 4px rgba(220, 38, 38, 0.3); transition: background 0.3s;}
         .btn-danger:hover { background-color: #b91c1c; }
         
@@ -64,19 +71,31 @@
         .btn-secondary:hover { background-color: #334155; }
 
         #table-container { flex: 1; min-height: 0; overflow-x: auto; overflow-y: auto; background: var(--bg-panel); border-radius: 6px; border: 1px solid var(--border-color); box-shadow: 0 4px 6px rgba(0,0,0,0.05); scroll-behavior: smooth; }
-        table { width: 100%; border-collapse: collapse; text-align: left; min-width: 500px; }
-        th, td { padding: 7px 9px; border-bottom: 1px solid var(--border-color); }
-        th { background-color: var(--text-main); color: #ffffff; position: sticky; top: 0; z-index: 2; font-size: 8px; text-transform: uppercase; white-space: nowrap; }
-        th small { font-size: 7px; color: #94a3b8; font-weight: normal; display: block; margin-top: 2px;}
+        table { width: 100%; border-collapse: separate; border-spacing: 0; text-align: left; min-width: 620px; }
+        th, td { padding: 6px 8px; border-bottom: 1px solid var(--border-color); }
+        
+        thead { position: sticky; top: 0; z-index: 4; }
+        thead th { background-color: var(--text-main); color: #ffffff; font-size: 8px; text-transform: uppercase; white-space: nowrap; border-bottom: 1px solid #475569; }
+        thead tr:nth-child(2) th { background-color: #334155; font-size: 7.5px; color: #e2e8f0; border-bottom: 2px solid #0f172a; }
+        .month-group-th { text-align: center !important; border-left: 1px solid #475569; background-color: #1e293b; }
+        .total-group-th { text-align: center !important; border-left: 2px solid #64748b; background-color: #0f172a; }
+        .sub-th-left { border-left: 1px solid #475569; }
+        .sub-th-total-left { border-left: 2px solid #64748b; }
+        .cell-group-left { border-left: 1px solid #e2e8f0; }
+        .cell-total-left { border-left: 2px solid #cbd5e1; }
+        th small { font-size: 7px; color: #94a3b8; font-weight: normal; display: block; margin-top: 1px; }
+
         .district-row { cursor: pointer; transition: background 0.2s; font-weight: 500; font-size: 9px; }
         .district-row:hover, .district-row.active-row { background-color: #e0f2fe; }
         .district-row .toggle-icon { display: inline-block; width: 12px; color: var(--color-primary); font-weight: bold; }
         .ward-row { display: none; background-color: #f8fafc; font-size: 8.5px; }
         .ward-row.show { display: table-row; }
         .ward-row td { border-bottom: 1px dashed #e2e8f0; color: #475569; }
+        .area-badge { display: inline-block; padding: 1px 5px; border-radius: 3px; background: #fff7ed; color: #c2410c; border: 1px solid #fed7aa; font-weight: 700; font-size: 8px; white-space: nowrap; }
         
         /* FOOTER CSS (Total Row) */
-        #summary-foot td { position: sticky; bottom: 0; background-color: #e2e8f0; font-weight: 800; color: #0f172a; border-top: 2px solid #cbd5e1; z-index: 2; box-shadow: 0 -2px 6px rgba(0,0,0,0.05); text-transform: uppercase; font-size: 9px; }
+        #summary-foot { position: sticky; bottom: 0; z-index: 3; }
+        #summary-foot td { background-color: #e2e8f0; font-weight: 800; color: #0f172a; border-top: 2px solid #94a3b8; box-shadow: 0 -2px 6px rgba(0,0,0,0.05); text-transform: uppercase; font-size: 9px; }
 
         .num-right { text-align: right; font-weight: bold; white-space: nowrap; }
         .text-green { color: #059669; }
@@ -88,7 +107,8 @@
 
         .leaflet-popup-content-wrapper { background: #ffffff !important; color: var(--text-main) !important; border: 1px solid var(--border-color); font-family: 'Segoe UI', Tahoma, sans-serif; border-radius: 4px; box-shadow: 0 4px 10px rgba(0,0,0,0.1); }
         .leaflet-popup-tip { background: #ffffff !important; }
-        .region-label { background: transparent; border: none; box-shadow: none; color: #1e293b; font-weight: bold; text-shadow: 1px 1px 0 #fff, -1px -1px 0 #fff, 1px -1px 0 #fff, -1px 1px 0 #fff; font-size: 8px; text-align: center; }
+        .map-data-tooltip { background: rgba(255, 255, 255, 0.97) !important; color: var(--text-main) !important; border: 1px solid var(--border-color) !important; border-radius: 5px !important; box-shadow: 0 4px 12px rgba(0,0,0,0.18) !important; padding: 6px 8px !important; font-family: 'Segoe UI', Tahoma, sans-serif; font-size: 9px; }
+        .region-label { background: transparent; border: none; box-shadow: none; color: #1e293b; font-weight: bold; text-shadow: 1px 1px 0 #fff, -1px -1px 0 #fff, 1px -1px 0 #fff, -1px 1px 0 #fff; font-size: 8px; text-align: center; pointer-events: none; }
 
         .legend { min-width: 140px; line-height: 16px; color: #333; background: rgba(255,255,255,0.95); padding: 10px; border-radius: 6px; border: 1px solid var(--border-color); box-shadow: 0 4px 12px rgba(0,0,0,0.15); font-family: 'Segoe UI', Tahoma, sans-serif; font-size: 9px; z-index: 1000;}
         .legend h4 { margin: 0 0 6px 0; font-size: 10px; font-weight: bold; text-transform: uppercase; color: var(--text-main); border-bottom: 2px solid var(--border-color); padding-bottom: 4px; text-align: center; }
@@ -137,7 +157,7 @@
                     <div class="ms-container" id="ms-cat"></div>
                 </div>
                 <div class="filter-item">
-                    <label id="lbl-area">Khu vực</label>
+                    <label id="lbl-area">Khu vực (Area)</label>
                     <div class="ms-container" id="ms-area"></div>
                 </div>
                 <div class="filter-item">
@@ -148,6 +168,7 @@
                     <label id="lbl-distributor">Nhà phân phối</label>
                     <div class="ms-container" id="ms-distributor"></div>
                 </div>
+                <button id="btnExportExcel" class="btn-success" onclick="exportToExcel()" disabled><span id="lbl-btn-excel">📥 Xuất Excel</span></button>
                 <button id="btnExport" class="btn-danger" onclick="downloadUnmapped()" style="display:none;"><span id="lbl-export">⚠️ Tải DS Cần KT</span> (<span id="unmapped-count">0</span>)</button>
                 <button id="btnToggleLabel" class="btn-secondary" onclick="toggleLabels()"><span id="lbl-btn-label">👁️ Nhãn</span></button>
                 <button id="btnRun" class="btn-primary" onclick="initLoadAndProcess()"><span id="lbl-btn-run">🔄 Nạp Dữ Liệu</span></button>
@@ -159,7 +180,7 @@
                     <!-- Sẽ được render qua JS -->
                 </thead>
                 <tbody id="summary-body">
-                    <tr><td colspan="5" style="text-align: center; color: var(--text-muted); padding: 40px;" id="lbl-init-data">Nhấn nút "Nạp Dữ Liệu" để tải hệ thống.</td></tr>
+                    <tr><td colspan="6" style="text-align: center; color: var(--text-muted); padding: 40px;" id="lbl-init-data">Nhấn nút "Nạp Dữ Liệu" để tải hệ thống.</td></tr>
                 </tbody>
                 <tfoot id="summary-foot">
                     <!-- Sẽ render qua JS (Hàng tổng) -->
@@ -174,43 +195,49 @@
     // --- LANGUAGE CONFIGURATION ---
     const i18n = {
         vi: {
-            title: "COVERAGE REPORT", month: "Tháng", cat: "Ngành hàng", area: "Khu vực", distributor: "Nhà phân phối", province: "Tỉnh / Thành Phố",
-            all: "-- Tất cả --", nationwide: "-- Toàn quốc --", exportBtn: "⚠️ Tải DS Cần KT", labelBtn: "👁️ Nhãn",
+            title: "COVERAGE REPORT", month: "Tháng", cat: "Ngành hàng", area: "Khu vực (Area)", distributor: "Nhà phân phối", province: "Tỉnh / Thành Phố",
+            all: "-- Tất cả --", nationwide: "-- Toàn quốc --", exportBtn: "⚠️ Tải DS Cần KT", excelBtn: "📥 Xuất Excel", labelBtn: "👁️ Nhãn",
             runBtn: "🔄 Nạp Dữ Liệu", runBtnReload: "🔄 Nạp Lại Dữ Liệu",
-            thProv: "Tỉnh / TP", thDist: "Quận / Huyện", thWard: "Phường / Xã", thOrdered: "Active outlets", thTotal: "Tổng Doanh Số", unit: "Unit: VND",
+            thArea: "Khu vực", thProv: "Tỉnh / TP", thDist: "Quận / Huyện", thWard: "Phường / Xã",
+            thOrdered: "Active outlets", thSales: "Doanh số", thTotalGroup: "Tổng cộng", unit: "Unit: VND",
             totalRow: "-- Tổng Hợp --", noData: "Không tìm thấy dữ liệu.", initData: "Nhấn nút 'Nạp Dữ Liệu' để tải hệ thống.",
-            calc: "⌛ Đang tính toán...", mapOrdered: "Lên đơn", mapDS: "DS Tháng", mapTotal: "Tổng DS", selected: "Đã chọn", search: "Tìm kiếm...",
-            legendTitle: "DS Tháng", unmappedReason: "Chua khop tren GADM", transparentZero: "(0 = Trong suốt)"
+            calc: "⌛ Đang tính toán...", mapOrdered: "Active outlets", mapDS: "DS Tháng", mapTotal: "Tổng DS", selected: "Đã chọn", search: "Tìm kiếm...",
+            legendTitle: "DS Tháng", unmappedReason: "Chua khop tren GADM", transparentZero: "(0 = Trong suốt)",
+            noDataExport: "Chưa có dữ liệu để xuất Excel!", excelSheetName: "ChiTiet_PhuongXa", excelTotalLabel: "TỔNG CỘNG"
         },
         en: {
             title: "COVERAGE REPORT", month: "Month", cat: "Category", area: "Area", distributor: "Distributor", province: "Province / City",
-            all: "-- All --", nationwide: "-- Nationwide --", exportBtn: "⚠️ Export Check List", labelBtn: "👁️ Labels",
+            all: "-- All --", nationwide: "-- Nationwide --", exportBtn: "⚠️ Export Check List", excelBtn: "📥 Export Excel", labelBtn: "👁️ Labels",
             runBtn: "🔄 Load Data", runBtnReload: "🔄 Reload Data",
-            thProv: "Province / City", thDist: "District", thWard: "Ward", thOrdered: "Active outlets", thTotal: "Total Sales", unit: "Unit: VND",
+            thArea: "Area", thProv: "Province / City", thDist: "District", thWard: "Ward",
+            thOrdered: "Active outlets", thSales: "Sales", thTotalGroup: "Total", unit: "Unit: VND",
             totalRow: "-- Total --", noData: "No data found.", initData: "Click 'Load Data' to start.",
-            calc: "⌛ Calculating...", mapOrdered: "Ordered", mapDS: "Sales Month", mapTotal: "Total Sales", selected: "Selected", search: "Search...",
-            legendTitle: "Sales M", unmappedReason: "Unmapped on GADM", transparentZero: "(0 = Transparent)"
+            calc: "⌛ Calculating...", mapOrdered: "Active outlets", mapDS: "Sales M", mapTotal: "Total Sales", selected: "Selected", search: "Search...",
+            legendTitle: "Sales M", unmappedReason: "Unmapped on GADM", transparentZero: "(0 = Transparent)",
+            noDataExport: "No data available to export!", excelSheetName: "Ward_Details", excelTotalLabel: "TOTAL"
         }
     };
     let curLang = 'vi';
     let isDataLoaded = false;
 
-    // --- MULTISELECT CLASS ---
+    // --- MULTISELECT CLASS (Supports optional grouping by Area) ---
     class MultiSelect {
         constructor(id, placeholder, onChange) {
             this.container = document.getElementById(id);
             this.placeholder = placeholder;
             this.onChange = onChange;
             this.options = [];
+            this.groupMap = null;
             this.selected = new Set();
             this.render();
         }
-        updateOptions(options, retainSelection = true) {
+        updateOptions(options, retainSelection = true, groupMap = null) {
             this.options = options;
-            if(!retainSelection) this.selected.clear();
+            this.groupMap = groupMap;
+            if (!retainSelection) this.selected.clear();
             else {
                 let newSet = new Set();
-                this.selected.forEach(s => { if(options.includes(s)) newSet.add(s); });
+                this.selected.forEach(s => { if (options.includes(s)) newSet.add(s); });
                 this.selected = newSet;
             }
             this.renderList();
@@ -226,7 +253,7 @@
             `;
             this.container.ms = this;
             document.addEventListener('click', e => {
-                if(!this.container.contains(e.target)) {
+                if (!this.container.contains(e.target)) {
                     let optDiv = this.container.querySelector('.ms-options');
                     if (optDiv) optDiv.classList.remove('open');
                 }
@@ -234,28 +261,52 @@
         }
         renderList() {
             const list = this.container.querySelector('.ms-list');
-            list.innerHTML = this.options.map(opt => `
-                <label class="ms-opt">
-                    <input type="checkbox" value="${opt}" ${this.selected.has(opt)?'checked':''} onchange="this.closest('.ms-container').ms.toggleOpt('${opt}', this.checked)">
-                    ${opt}
-                </label>
-            `).join('');
+            let html = '';
+            let lastGroup = null;
+
+            this.options.forEach(opt => {
+                if (this.groupMap) {
+                    const grp = this.groupMap[opt] || 'Khác';
+                    if (grp !== lastGroup) {
+                        html += `<div class="ms-group-label" data-group="${grp}">${grp}</div>`;
+                        lastGroup = grp;
+                    }
+                }
+                const safeOpt = String(opt).replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+                html += `
+                    <label class="ms-opt" data-group="${this.groupMap ? (this.groupMap[opt] || 'Khác') : ''}">
+                        <input type="checkbox" value="${opt}" ${this.selected.has(opt) ? 'checked' : ''} onchange="this.closest('.ms-container').ms.toggleOpt('${safeOpt}', this.checked)">
+                        ${opt}
+                    </label>
+                `;
+            });
+            list.innerHTML = html;
         }
         filter(val) {
-            let labels = this.container.querySelectorAll('.ms-opt');
+            const q = removeAccents(val);
+            const labels = this.container.querySelectorAll('.ms-opt');
+            const visibleGroups = new Set();
+
             labels.forEach(l => {
-                l.style.display = l.innerText.toLowerCase().includes(val.toLowerCase()) ? 'flex' : 'none';
+                const match = removeAccents(l.innerText).includes(q) || removeAccents(l.dataset.group || '').includes(q);
+                l.style.display = match ? 'flex' : 'none';
+                if (match && l.dataset.group) visibleGroups.add(l.dataset.group);
+            });
+
+            const groupHeaders = this.container.querySelectorAll('.ms-group-label');
+            groupHeaders.forEach(g => {
+                g.style.display = visibleGroups.has(g.dataset.group) ? 'block' : 'none';
             });
         }
         toggleOpt(opt, isChecked) {
-            if(isChecked) this.selected.add(opt); else this.selected.delete(opt);
+            if (isChecked) this.selected.add(opt); else this.selected.delete(opt);
             this.updateHeader();
-            if(this.onChange) this.onChange();
+            if (this.onChange) this.onChange();
         }
         updateHeader() {
             let h = this.container.querySelector('.ms-header');
-            if(this.selected.size === 0) h.innerText = this.placeholder;
-            else if(this.selected.size === 1) h.innerText = Array.from(this.selected)[0];
+            if (this.selected.size === 0) h.innerText = this.placeholder;
+            else if (this.selected.size === 1) h.innerText = Array.from(this.selected)[0];
             else h.innerText = `${i18n[curLang].selected} (${this.selected.size})`;
         }
         getValues() { return Array.from(this.selected); }
@@ -275,6 +326,7 @@
         document.getElementById('lbl-distributor').innerText = i18n[lang].distributor;
         document.getElementById('lbl-province').innerText = i18n[lang].province;
         document.getElementById('lbl-export').innerText = i18n[lang].exportBtn;
+        document.getElementById('lbl-btn-excel').innerText = i18n[lang].excelBtn;
         document.getElementById('lbl-btn-label').innerText = i18n[lang].labelBtn;
         document.getElementById('lbl-btn-run').innerText = isDataLoaded ? i18n[lang].runBtnReload : i18n[lang].runBtn;
         
@@ -299,7 +351,7 @@
     }
 
     function formatNumber(num) {
-        return Math.round(num).toLocaleString('de-DE'); 
+        return Math.round(num || 0).toLocaleString('de-DE'); 
     }
 
     // --- MAP & DATA CONFIGURATION ---
@@ -328,11 +380,12 @@
     let allUniqueMonths = []; 
     let currentAggregatedData = []; 
     let activeDistrictName = null; 
+    let activeProvName = null;
     let isLabelVisible = true;
 
     function removeAccents(str) {
         if (!str) return "";
-        return str.normalize('NFD')
+        return String(str).normalize('NFD')
                   .replace(/[\u0300-\u036f]/g, '')
                   .toLowerCase()
                   .replace(/đ/g, 'd')
@@ -343,15 +396,40 @@
         if (!str) return "";
         let s = removeAccents(str);
         
-        const aliases = { "vung tau": "ba ria vung tau", "hue": "thua thien hue", "hcm": "ho chi minh", "ha noi": "ha noi" };
+        const aliases = {
+            "vung tau": "ba ria vung tau",
+            "ba ria - vung tau": "ba ria vung tau",
+            "hue": "thua thien hue",
+            "thua thien - hue": "thua thien hue",
+            "hcm": "ho chi minh",
+            "tp hcm": "ho chi minh",
+            "tphcm": "ho chi minh",
+            "ha noi": "ha noi",
+            "phan rang - thap cham": "phan rang thap cham"
+        };
         if (aliases[s]) return aliases[s];
         
         s = s.replace(/^(tinh|thanh pho|tp\.|tp|quan|huyen|thi xa|tx\.|tx|phuong|xa|thi tran|tt\.|tt)\s+/g, "");
         s = s.replace(/\s+(thi xa|tp|thanh pho|huyen|quan|xa|phuong|thi tran)$/g, "");
         s = s.replace(/[()]/g, ""); 
-        s = s.replace(/[^a-z0-9\s]/g, ""); 
+        s = s.replace(/[^a-z0-9\s]/g, " "); 
         s = s.replace(/\s+/g, " "); 
         return s.trim();
+    }
+
+    // Compact key (no spaces) to handle GADM 4.1 concatenated names like "BìnhThạnh", "Quận1", "HảiChâu"
+    function compactAdminKey(str) {
+        let s = normalizeAdminName(str);
+        s = s.replace(/^(tinh|thanhpho|tp|quan|huyen|thixa|tx|phuong|xa|thitran|tt)(?=\d)/g, "");
+        return s.replace(/\s+/g, "");
+    }
+
+    function compareArea(a, b) {
+        const areaA = a || 'Khác';
+        const areaB = b || 'Khác';
+        if (areaA === 'Khác' && areaB !== 'Khác') return 1;
+        if (areaB === 'Khác' && areaA !== 'Khác') return -1;
+        return areaA.localeCompare(areaB, 'vi');
     }
 
     function sortMonths(arr) {
@@ -436,23 +514,24 @@
 
             let gadmLookupExact = {};
             let gadmLookupNorm = {};
+            let gadmLookupCompact = {};
 
             masterGeoJSON3.features.forEach(f => {
-                let p = f.properties.COUNTRY || ""; 
-                let d = f.properties.NL_NAME_1 || ""; 
-                let w = f.properties.NAME_2 || ""; 
+                let p = f.properties.COUNTRY || f.properties.NAME_1 || ""; 
+                let d = f.properties.NL_NAME_1 || f.properties.NAME_2 || ""; 
+                let w = f.properties.NAME_2 || f.properties.NAME_3 || ""; 
                 let type = f.properties.VARNAME_3 || "";
 
                 gadmLookupExact[`${removeAccents(p)}|${removeAccents(d)}|${removeAccents(w)}`] = true;
-                if(type) gadmLookupExact[`${removeAccents(p)}|${removeAccents(d)}|${removeAccents(w)} (${removeAccents(type)})`] = true;
+                if (type) gadmLookupExact[`${removeAccents(p)}|${removeAccents(d)}|${removeAccents(w)} (${removeAccents(type)})`] = true;
                 gadmLookupNorm[`${normalizeAdminName(p)}|${normalizeAdminName(d)}|${normalizeAdminName(w)}`] = true;
+                gadmLookupCompact[`${compactAdminKey(p)}|${compactAdminKey(d)}|${compactAdminKey(w)}`] = true;
             });
 
             updateLoadingUI("Đang tải & giải nén sumDMSraw.zip...", 70);
             const dataZip = await fetchSupabaseZip(DATA_ZIP_FILE);
             const rawJson = await readJsonFromZip(dataZip, DATA_JSON_FILE, DATA_ZIP_FILE, true);
 
-            // Hỗ trợ cả định dạng compact { cols, rows } và mảng object / mảng 2 chiều
             const sourceRows = Array.isArray(rawJson) ? rawJson : (Array.isArray(rawJson.rows) ? rawJson.rows : []);
 
             let tempRecords = [];
@@ -465,7 +544,6 @@
                 let cusCode, npp, month, cat, total, area, prov, dist, ward;
 
                 if (Array.isArray(row)) {
-                    // Định dạng compact 9 cột: [cusCode, npp, month, cat, total, area, prov, dist, ward]
                     cusCode = row[0] ? String(row[0]).trim() : "";
                     npp     = row[1] ? String(row[1]).trim() : "Khác";
                     month   = row[2] ? String(row[2]).trim() : "Khác";
@@ -476,7 +554,6 @@
                     dist    = row[7] ? String(row[7]).trim() : "Chưa rõ";
                     ward    = row[8] ? String(row[8]).trim() : "Chưa rõ";
                 } else {
-                    // Fallback nếu JSON là mảng object
                     cusCode = (row.cusCode ?? row.Cuscode ?? "") ? String(row.cusCode ?? row.Cuscode).trim() : "";
                     npp     = (row.npp ?? row.NPP) ? String(row.npp ?? row.NPP).trim() : "Khác";
                     month   = (row.month ?? row.Month) ? String(row.month ?? row.Month).trim() : "Khác";
@@ -509,7 +586,7 @@
                 let npp = lowNPPs.has(t.npp) ? "X - " + t.npp : t.npp;
                 let month = t.month;
                 let cat = t.cat;
-                let area = t.area;
+                let area = t.area || "Khác";
                 let prov = t.prov;
                 let dist = t.dist;
                 let ward = t.ward;
@@ -519,8 +596,9 @@
                 let isMapped = false;
                 let exactKey = `${removeAccents(prov)}|${removeAccents(dist)}|${removeAccents(ward)}`;
                 let normKey = `${normalizeAdminName(prov)}|${normalizeAdminName(dist)}|${normalizeAdminName(ward)}`;
+                let compKey = `${compactAdminKey(prov)}|${compactAdminKey(dist)}|${compactAdminKey(ward)}`;
 
-                if (gadmLookupExact[exactKey] || gadmLookupNorm[normKey]) {
+                if (gadmLookupExact[exactKey] || gadmLookupNorm[normKey] || gadmLookupCompact[compKey]) {
                     isMapped = true;
                 }
 
@@ -528,6 +606,7 @@
                     cusCode: t.cusCode, npp: npp, month: month, cat: cat, total: t.total, 
                     area: area, prov: prov, dist: dist, ward: ward, 
                     normProv: normalizeAdminName(prov), normDist: normalizeAdminName(dist), normWard: normalizeAdminName(ward),
+                    compactProv: compactAdminKey(prov), compactDist: compactAdminKey(dist), compactWard: compactAdminKey(ward),
                     isMapped: isMapped
                 });
 
@@ -542,6 +621,7 @@
             unmappedRecords = Array.from(unmappedMap.values());
             allUniqueMonths = sortMonths(Array.from(monthsSet));
             isDataLoaded = true;
+            document.getElementById('btnExportExcel').disabled = false;
 
             const btnExport = document.getElementById('btnExport');
             if (unmappedRecords.length > 0) {
@@ -551,7 +631,7 @@
                 btnExport.style.display = 'none';
             }
 
-            if(!msCat) {
+            if (!msCat) {
                 msMonth = new MultiSelect('ms-month', i18n[curLang].all, () => runFilter('month'));
                 msCat = new MultiSelect('ms-cat', i18n[curLang].all, () => runFilter('cat'));
                 msArea = new MultiSelect('ms-area', i18n[curLang].all, () => runFilter('area'));
@@ -586,19 +666,33 @@
         link.click();
     }
 
+    // --- 2. RENDER MERGED 2-ROW TABLE HEADER (Active Outlets + Sales per Month) ---
     function renderTableHead() {
         const thead = document.getElementById('summary-head');
         let langObj = i18n[curLang];
         let displayMonths = getDisplayMonths();
-        let monthThs = displayMonths.map(m => `<th class="num-right">${langObj.mapDS} ${m}</th>`).join('');
+
+        let monthGroupThs = displayMonths.map(m =>
+            `<th colspan="2" class="month-group-th">${langObj.month} ${m}</th>`
+        ).join('');
+
+        let monthSubThs = displayMonths.map(() =>
+            `<th class="num-right sub-th-left">${langObj.thOrdered}</th><th class="num-right">${langObj.thSales}</th>`
+        ).join('');
+
         thead.innerHTML = `
             <tr>
-                <th>${langObj.thProv}</th>
-                <th>${langObj.thDist}</th>
-                <th>${langObj.thWard}</th>
-                <th class="num-right">${langObj.thOrdered}</th>
-                ${monthThs}
-                <th class="num-right">${langObj.thTotal}<br><small>${langObj.unit}</small></th>
+                <th rowspan="2">${langObj.thArea}</th>
+                <th rowspan="2">${langObj.thProv}</th>
+                <th rowspan="2">${langObj.thDist}</th>
+                <th rowspan="2">${langObj.thWard}</th>
+                ${monthGroupThs}
+                <th colspan="2" class="total-group-th">${langObj.thTotalGroup}</th>
+            </tr>
+            <tr>
+                ${monthSubThs}
+                <th class="num-right sub-th-total-left">${langObj.thOrdered}</th>
+                <th class="num-right">${langObj.thSales}<small>${langObj.unit}</small></th>
             </tr>
         `;
     }
@@ -617,22 +711,32 @@
         if (!source || source === 'lang' || source === 'month') {
             let allCats = new Set(); let allAreas = new Set();
             rawCustomerRecords.forEach(r => { 
-                if(r.cat) allCats.add(r.cat); 
-                if(r.area && r.area !== 'Khác') allAreas.add(r.area); 
+                if (r.cat) allCats.add(r.cat); 
+                if (r.area && r.area !== 'Khác') allAreas.add(r.area); 
             });
-            if(source !== 'month') {
-                msCat.updateOptions(Array.from(allCats).sort(), true);
-                msArea.updateOptions(Array.from(allAreas).sort(), true);
+            if (source !== 'month') {
+                msCat.updateOptions(Array.from(allCats).sort((a, b) => a.localeCompare(b, 'vi')), true);
+                msArea.updateOptions(Array.from(allAreas).sort(compareArea), true);
             }
         }
 
+        // 1. Sort Provinces by Area (and group visually in dropdown)
         if (source === 'area' || !source || source === 'lang') {
-            let validProvs = new Set();
+            let provAreaMap = {};
             rawCustomerRecords.forEach(r => {
                 let matchArea = selectedAreas.length === 0 || selectedAreas.includes(r.area);
-                if (matchArea && r.prov !== "Chưa rõ") validProvs.add(r.prov);
+                if (matchArea && r.prov !== "Chưa rõ") {
+                    if (!provAreaMap[r.prov] || provAreaMap[r.prov] === 'Khác') {
+                        provAreaMap[r.prov] = r.area || 'Khác';
+                    }
+                }
             });
-            msProv.updateOptions(Array.from(validProvs).sort(), true);
+            let sortedProvs = Object.keys(provAreaMap).sort((a, b) => {
+                let cmpArea = compareArea(provAreaMap[a], provAreaMap[b]);
+                if (cmpArea !== 0) return cmpArea;
+                return a.localeCompare(b, 'vi');
+            });
+            msProv.updateOptions(sortedProvs, true, provAreaMap);
             selectedProvs = msProv.getValues(); 
         }
 
@@ -643,12 +747,13 @@
                 let matchProv = selectedProvs.length === 0 || selectedProvs.includes(r.prov);
                 if (matchArea && matchProv && r.npp !== 'Khác' && r.npp !== "") validNPPs.add(r.npp);
             });
-            msDist.updateOptions(Array.from(validNPPs).sort(), true);
+            msDist.updateOptions(Array.from(validNPPs).sort((a, b) => a.localeCompare(b, 'vi')), true);
             selectedNPPs = msDist.getValues();
         }
 
         renderTableHead();
         activeDistrictName = null; 
+        activeProvName = null;
         currentAggregatedData = aggregateDataWithFilters(selectedCats, selectedNPPs, selectedAreas, selectedProvs);
         renderTableRows(currentAggregatedData); 
         renderMapState(); 
@@ -657,9 +762,11 @@
     function aggregateDataWithFilters(selCats, selNPPs, selAreas, selProvs) {
         let districtGroups = {};
         let displayMonths = getDisplayMonths();
+        let displayMonthSet = new Set(displayMonths);
         let latestMonth = displayMonths.length > 0 ? displayMonths[displayMonths.length - 1] : "";
 
         rawCustomerRecords.forEach(r => {
+            if (displayMonthSet.size > 0 && !displayMonthSet.has(r.month)) return;
             if (selCats.length > 0 && !selCats.includes(r.cat)) return;
             if (selAreas.length > 0 && !selAreas.includes(r.area)) return;
             if (selProvs.length > 0 && !selProvs.includes(r.prov)) return;
@@ -668,16 +775,23 @@
             let distKey = `${r.normProv}|${r.normDist}`;
             if (!districtGroups[distKey]) {
                 districtGroups[distKey] = { 
-                    prov: r.prov, dist: r.dist, normProv: r.normProv, normDist: r.normDist, 
-                    cusOrderedByMonth: {}, monthRev: {}, totalRev: 0, wards: {} 
+                    area: r.area || "Khác",
+                    prov: r.prov, dist: r.dist,
+                    normProv: r.normProv, normDist: r.normDist,
+                    compactProv: r.compactProv, compactDist: r.compactDist,
+                    cusOrderedByMonth: {}, allCusSet: new Set(),
+                    monthRev: {}, totalRev: 0, wards: {} 
                 };
+            } else if (districtGroups[distKey].area === "Khác" && r.area && r.area !== "Khác") {
+                districtGroups[distKey].area = r.area;
             }
 
             let wardKey = r.normWard;
             if (!districtGroups[distKey].wards[wardKey]) {
                 districtGroups[distKey].wards[wardKey] = { 
-                    wardName: r.ward, normWard: wardKey, 
-                    cusOrderedByMonth: {}, monthRev: {}, totalRev: 0 
+                    wardName: r.ward, normWard: wardKey, compactWard: r.compactWard,
+                    cusOrderedByMonth: {}, allCusSet: new Set(),
+                    monthRev: {}, totalRev: 0 
                 };
             }
 
@@ -689,7 +803,10 @@
             }
 
             districtGroups[distKey].cusOrderedByMonth[r.month].add(r.cusCode);
+            districtGroups[distKey].allCusSet.add(r.cusCode);
+
             districtGroups[distKey].wards[wardKey].cusOrderedByMonth[r.month].add(r.cusCode);
+            districtGroups[distKey].wards[wardKey].allCusSet.add(r.cusCode);
             
             districtGroups[distKey].totalRev += r.total;
             districtGroups[distKey].monthRev[r.month] = (districtGroups[distKey].monthRev[r.month] || 0) + r.total;
@@ -698,36 +815,74 @@
             districtGroups[distKey].wards[wardKey].monthRev[r.month] = (districtGroups[distKey].wards[wardKey].monthRev[r.month] || 0) + r.total;
         });
 
-        return Object.values(districtGroups).map(d => {
-            let wardArr = Object.values(d.wards).map(w => ({ 
-                wardName: w.wardName, normWard: w.normWard, 
-                ordered: w.cusOrderedByMonth[latestMonth] ? w.cusOrderedByMonth[latestMonth].size : 0, 
-                monthRev: w.monthRev, totalRev: w.totalRev 
-            })).sort((a,b) => b.totalRev - a.totalRev);
+        let result = Object.values(districtGroups).map(d => {
+            let wardArr = Object.values(d.wards).map(w => {
+                let wMonthOrdered = {};
+                displayMonths.forEach(m => {
+                    wMonthOrdered[m] = w.cusOrderedByMonth[m] ? w.cusOrderedByMonth[m].size : 0;
+                });
+                return { 
+                    wardName: w.wardName, normWard: w.normWard, compactWard: w.compactWard,
+                    monthOrdered: wMonthOrdered,
+                    ordered: w.cusOrderedByMonth[latestMonth] ? w.cusOrderedByMonth[latestMonth].size : 0,
+                    totalOrdered: w.allCusSet.size,
+                    monthRev: w.monthRev, totalRev: w.totalRev 
+                };
+            }).sort((a, b) => b.totalRev - a.totalRev);
+
+            let dMonthOrdered = {};
+            displayMonths.forEach(m => {
+                dMonthOrdered[m] = d.cusOrderedByMonth[m] ? d.cusOrderedByMonth[m].size : 0;
+            });
             
             return { 
-                prov: d.prov, dist: d.dist, normProv: d.normProv, normDist: d.normDist, 
+                area: d.area,
+                prov: d.prov, dist: d.dist,
+                normProv: d.normProv, normDist: d.normDist,
+                compactProv: d.compactProv, compactDist: d.compactDist,
+                cusOrderedByMonth: d.cusOrderedByMonth,
+                allCusSet: d.allCusSet,
                 cusSet: d.cusOrderedByMonth[latestMonth] || new Set(),
-                ordered: d.cusOrderedByMonth[latestMonth] ? d.cusOrderedByMonth[latestMonth].size : 0, 
+                monthOrdered: dMonthOrdered,
+                ordered: d.cusOrderedByMonth[latestMonth] ? d.cusOrderedByMonth[latestMonth].size : 0,
+                totalOrdered: d.allCusSet.size,
                 monthRev: d.monthRev, totalRev: d.totalRev, wardsData: wardArr 
             };
         });
+
+        // Sort strictly by Area -> Province -> District Total Sales (desc)
+        result.sort((a, b) => {
+            let cmpArea = compareArea(a.area, b.area);
+            if (cmpArea !== 0) return cmpArea;
+            let cmpProv = a.prov.localeCompare(b.prov, 'vi');
+            if (cmpProv !== 0) return cmpProv;
+            return b.totalRev - a.totalRev;
+        });
+
+        return result;
     }
 
-    function toggleWards(distId, distNameNorm) {
-        let isExpanding = document.getElementById(`icon-${distId}`).innerText === '[+]';
+    function toggleWards(distId, distNameNorm, provNameNorm = null) {
+        let iconEl = document.getElementById(`icon-${distId}`);
+        if (!iconEl) return;
+        let isExpanding = iconEl.innerText === '[+]';
         document.querySelectorAll('.ward-row').forEach(row => row.classList.remove('show'));
         document.querySelectorAll('.toggle-icon').forEach(icon => icon.innerText = '[+]');
         document.querySelectorAll('.district-row').forEach(row => row.classList.remove('active-row'));
 
         if (isExpanding) { 
             document.querySelectorAll(`.ward-row-${distId}`).forEach(row => row.classList.add('show')); 
-            document.getElementById(`icon-${distId}`).innerText = '[-]'; 
-            document.getElementById(`row-${distId}`).classList.add('active-row');
-            document.getElementById(`row-${distId}`).scrollIntoView({ behavior: 'smooth', block: 'center' });
-            activeDistrictName = distNameNorm; 
+            iconEl.innerText = '[-]'; 
+            let rowEl = document.getElementById(`row-${distId}`);
+            if (rowEl) {
+                rowEl.classList.add('active-row');
+                rowEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            }
+            activeDistrictName = distNameNorm;
+            activeProvName = provNameNorm;
         } else { 
             activeDistrictName = null; 
+            activeProvName = null;
         }
         renderMapState();
     }
@@ -736,59 +891,74 @@
         const tbody = document.getElementById('summary-body'); 
         const tfoot = document.getElementById('summary-foot');
         let displayMonths = getDisplayMonths();
-        const totalCols = 5 + displayMonths.length;
+        const totalCols = 4 + (displayMonths.length * 2) + 2;
         let langObj = i18n[curLang];
 
         if (rowsData.length === 0) { 
-            tbody.innerHTML = `<tr><td colspan="${totalCols}" style="text-align:center;">${langObj.noData}</td></tr>`; 
+            tbody.innerHTML = `<tr><td colspan="${totalCols}" style="text-align:center; padding: 20px;">${langObj.noData}</td></tr>`; 
             tfoot.innerHTML = ``;
             return; 
         }
 
         let htmlString = ""; 
+        let uniqueAreas = new Set();
         let uniqueProvs = new Set();
         let uniqueDists = new Set();
         let totalWardsCount = 0;
         let globalOrderedSet = new Set();
         let sumTotalRev = 0;
         let sumMonthRev = {};
+        let sumMonthCusSet = {};
 
-        displayMonths.forEach(m => sumMonthRev[m] = 0);
+        displayMonths.forEach(m => {
+            sumMonthRev[m] = 0;
+            sumMonthCusSet[m] = new Set();
+        });
 
-        rowsData.sort((a, b) => b.totalRev - a.totalRev).forEach((p, index) => {
+        rowsData.forEach((p, index) => {
+            uniqueAreas.add(p.area);
             uniqueProvs.add(p.normProv);
             uniqueDists.add(p.normProv + '|' + p.normDist);
             totalWardsCount += p.wardsData.length;
             
-            if(p.cusSet) p.cusSet.forEach(c => globalOrderedSet.add(c));
-            
+            if (p.allCusSet) p.allCusSet.forEach(c => globalOrderedSet.add(c));
             sumTotalRev += p.totalRev;
 
             let distId = `dist_${index}`; 
             let monthTdsDist = displayMonths.map(m => {
-                let val = p.monthRev[m] || 0;
-                sumMonthRev[m] += val;
-                return `<td class="num-right text-green">${formatNumber(val)}</td>`;
+                let revVal = p.monthRev[m] || 0;
+                let ordVal = p.monthOrdered[m] || 0;
+                sumMonthRev[m] += revVal;
+                if (p.cusOrderedByMonth && p.cusOrderedByMonth[m]) {
+                    p.cusOrderedByMonth[m].forEach(c => sumMonthCusSet[m].add(c));
+                }
+                return `<td class="num-right text-orange cell-group-left">${formatNumber(ordVal)}</td><td class="num-right text-green">${formatNumber(revVal)}</td>`;
             }).join('');
             
-            htmlString += `<tr id="row-${distId}" class="district-row" onclick="toggleWards('${distId}', '${p.normDist}')">
+            htmlString += `<tr id="row-${distId}" class="district-row" onclick="toggleWards('${distId}', '${p.normDist}', '${p.normProv}')">
+                <td><span class="area-badge">${p.area}</span></td>
                 <td>${p.prov}</td>
                 <td style="font-weight:bold;"><span class="toggle-icon" id="icon-${distId}">[+]</span> ${p.dist}</td>
                 <td style="color:var(--text-muted);">${langObj.totalRow}</td>
-                <td class="num-right text-orange">${formatNumber(p.ordered)}</td>
                 ${monthTdsDist}
+                <td class="num-right text-orange cell-total-left">${formatNumber(p.totalOrdered)}</td>
                 <td class="num-right text-green">${formatNumber(p.totalRev)}</td>
             </tr>`;
 
             p.wardsData.forEach(w => { 
-                let monthTdsWard = displayMonths.map(m => `<td class="num-right text-green">${formatNumber(w.monthRev[m] || 0)}</td>`).join('');
+                let monthTdsWard = displayMonths.map(m => {
+                    let wOrd = w.monthOrdered[m] || 0;
+                    let wRev = w.monthRev[m] || 0;
+                    return `<td class="num-right cell-group-left" style="color:var(--color-primary);">${formatNumber(wOrd)}</td><td class="num-right text-green">${formatNumber(wRev)}</td>`;
+                }).join('');
                 
                 htmlString += `<tr class="ward-row ward-row-${distId}">
                     <td></td>
+                    <td></td>
                     <td style="text-align:right; color:var(--border-color);">↳</td>
                     <td>${w.wardName}</td>
-                    <td class="num-right" style="color:var(--color-primary);">${formatNumber(w.ordered)}</td>
                     ${monthTdsWard}
+                    <td class="num-right cell-total-left" style="color:var(--color-primary);">${formatNumber(w.totalOrdered)}</td>
                     <td class="num-right text-green">${formatNumber(w.totalRev)}</td>
                 </tr>`; 
             });
@@ -796,16 +966,158 @@
         
         tbody.innerHTML = htmlString; 
 
-        let footMonthTds = displayMonths.map(m => `<td class="num-right text-green">${formatNumber(sumMonthRev[m])}</td>`).join('');
+        let footMonthTds = displayMonths.map(m =>
+            `<td class="num-right text-orange cell-group-left">${formatNumber(sumMonthCusSet[m].size)}</td><td class="num-right text-green">${formatNumber(sumMonthRev[m])}</td>`
+        ).join('');
+
         tfoot.innerHTML = `
             <tr>
+                <td>${uniqueAreas.size} ${langObj.thArea}</td>
                 <td>${uniqueProvs.size} ${langObj.thProv}</td>
                 <td>${uniqueDists.size} ${langObj.thDist}</td>
                 <td>${totalWardsCount} ${langObj.thWard}</td>
-                <td class="num-right text-orange">${formatNumber(globalOrderedSet.size)}</td>
                 ${footMonthTds}
+                <td class="num-right text-orange cell-total-left">${formatNumber(globalOrderedSet.size)}</td>
                 <td class="num-right text-green">${formatNumber(sumTotalRev)}</td>
             </tr>
+        `;
+    }
+
+    // --- 3. EXPORT FULL WARD-LEVEL DETAILS TO EXCEL (.xlsx) ---
+    function exportToExcel() {
+        let langObj = i18n[curLang];
+        if (!currentAggregatedData || currentAggregatedData.length === 0) {
+            alert(langObj.noDataExport);
+            return;
+        }
+
+        let displayMonths = getDisplayMonths();
+        let aoa = [];
+
+        // Row 1: Group headers
+        let row1 = [langObj.thArea, langObj.thProv, langObj.thDist, langObj.thWard];
+        displayMonths.forEach(m => {
+            row1.push(`${langObj.month} ${m}`, "");
+        });
+        row1.push(langObj.thTotalGroup, "");
+        aoa.push(row1);
+
+        // Row 2: Sub-headers
+        let row2 = ["", "", "", ""];
+        displayMonths.forEach(() => {
+            row2.push(langObj.thOrdered, langObj.thSales);
+        });
+        row2.push(langObj.thOrdered, `${langObj.thSales} (${langObj.unit})`);
+        aoa.push(row2);
+
+        // Data rows (Ward level)
+        let uniqueProvs = new Set();
+        let uniqueDists = new Set();
+        let totalWards = 0;
+        let globalCusSet = new Set();
+        let sumMonthCusSet = {};
+        let sumMonthRev = {};
+        let sumTotalRev = 0;
+        displayMonths.forEach(m => { sumMonthCusSet[m] = new Set(); sumMonthRev[m] = 0; });
+
+        currentAggregatedData.forEach(p => {
+            uniqueProvs.add(p.normProv);
+            uniqueDists.add(p.normProv + '|' + p.normDist);
+            if (p.allCusSet) p.allCusSet.forEach(c => globalCusSet.add(c));
+            sumTotalRev += p.totalRev;
+
+            displayMonths.forEach(m => {
+                sumMonthRev[m] += (p.monthRev[m] || 0);
+                if (p.cusOrderedByMonth && p.cusOrderedByMonth[m]) {
+                    p.cusOrderedByMonth[m].forEach(c => sumMonthCusSet[m].add(c));
+                }
+            });
+
+            p.wardsData.forEach(w => {
+                totalWards++;
+                let r = [p.area, p.prov, p.dist, w.wardName];
+                displayMonths.forEach(m => {
+                    r.push(w.monthOrdered[m] || 0, Math.round(w.monthRev[m] || 0));
+                });
+                r.push(w.totalOrdered || 0, Math.round(w.totalRev || 0));
+                aoa.push(r);
+            });
+        });
+
+        // Total row at bottom
+        let totalRow = [
+            langObj.excelTotalLabel,
+            `${uniqueProvs.size} ${langObj.thProv}`,
+            `${uniqueDists.size} ${langObj.thDist}`,
+            `${totalWards} ${langObj.thWard}`
+        ];
+        displayMonths.forEach(m => {
+            totalRow.push(sumMonthCusSet[m].size, Math.round(sumMonthRev[m]));
+        });
+        totalRow.push(globalCusSet.size, Math.round(sumTotalRev));
+        aoa.push(totalRow);
+
+        const ws = XLSX.utils.aoa_to_sheet(aoa);
+
+        // Configure merged cells for 2-row header
+        const merges = [
+            { s: { r: 0, c: 0 }, e: { r: 1, c: 0 } },
+            { s: { r: 0, c: 1 }, e: { r: 1, c: 1 } },
+            { s: { r: 0, c: 2 }, e: { r: 1, c: 2 } },
+            { s: { r: 0, c: 3 }, e: { r: 1, c: 3 } }
+        ];
+        let colIdx = 4;
+        displayMonths.forEach(() => {
+            merges.push({ s: { r: 0, c: colIdx }, e: { r: 0, c: colIdx + 1 } });
+            colIdx += 2;
+        });
+        merges.push({ s: { r: 0, c: colIdx }, e: { r: 0, c: colIdx + 1 } });
+        ws['!merges'] = merges;
+
+        // Column widths
+        const cols = [
+            { wch: 16 }, // Area
+            { wch: 22 }, // Prov
+            { wch: 24 }, // Dist
+            { wch: 26 }  // Ward
+        ];
+        for (let i = 0; i < displayMonths.length + 1; i++) {
+            cols.push({ wch: 14 }, { wch: 18 });
+        }
+        ws['!cols'] = cols;
+
+        const wb = XLSX.utils.book_new();
+        XLSX.utils.book_append_sheet(wb, ws, langObj.excelSheetName);
+
+        const now = new Date();
+        const dateStr = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}${String(now.getDate()).padStart(2, '0')}`;
+        XLSX.writeFile(wb, `Coverage_Chi_Tiet_Phuong_Xa_${dateStr}.xlsx`);
+    }
+
+    // --- 4. FIX DISTRICT MATCHING & HOVER TOOLTIP ON MAP ---
+    function buildTooltipHtml(props, langObj) {
+        let monthLines = '';
+        if (props._displayMonths && props._displayMonths.length > 0 && props._monthRev && props._monthOrdered) {
+            // Show up to the latest 3 selected months in tooltip to stay compact
+            const recentMonths = props._displayMonths.slice(-3);
+            monthLines = recentMonths.map(m => {
+                const ord = props._monthOrdered[m] || 0;
+                const rev = props._monthRev[m] || 0;
+                return `<div style="margin-top:2px;"><b>T${m}:</b> <span style="color:var(--color-primary); font-weight:bold;">${formatNumber(ord)}</span> CH &nbsp;|&nbsp; <span style="color:#059669; font-weight:bold;">${formatNumber(rev)}</span></div>`;
+            }).join('');
+        } else {
+            monthLines = `${langObj.mapOrdered}: <b style="color:var(--color-primary);">${formatNumber(props._mapOrdered)}</b> CH<br>${langObj.mapDS} ${props._latestMonthLabel}: <b style="color:#059669;">${formatNumber(props._mapLatestRev)}</b>`;
+        }
+
+        return `
+            <div style="font-size:9px; line-height:1.45; min-width:140px;">
+                ${props._mapLabel}
+                <hr style="border:none; border-top:1px solid var(--border-color); margin:4px 0;">
+                ${monthLines}
+                <div style="color:var(--text-muted); font-size:8px; margin-top:4px; border-top:1px dashed #e2e8f0; padding-top:3px;">
+                    ${langObj.thTotalGroup}: <b>${formatNumber(props._mapTotalOrdered ?? props._mapOrdered)}</b> CH | <b>${formatNumber(props._mapTotalRev)}</b>
+                </div>
+            </div>
         `;
     }
 
@@ -821,74 +1133,164 @@
             let displayMonths = getDisplayMonths();
             let latestMonth = displayMonths.length > 0 ? displayMonths[displayMonths.length - 1] : "";
 
-            if (activeDistrictName && selectedProvs.length === 1) {
+            // LEVEL 3: WARD VIEW
+            if (activeDistrictName && (selectedProvs.length === 1 || activeProvName)) {
                 let wardMapData = {};
-                let normSelectedProv = normalizeAdminName(selectedProvs[0]);
+                let wardMapCompact = {};
+                let normSelectedProv = activeProvName || normalizeAdminName(selectedProvs[0]);
+                let compSelectedProv = compactAdminKey(normSelectedProv);
 
                 let distData = currentAggregatedData.find(d => d.normProv === normSelectedProv && d.normDist === activeDistrictName);
-                if (distData) distData.wardsData.forEach(w => wardMapData[w.normWard] = w);
+                let compActiveDist = distData ? distData.compactDist : compactAdminKey(activeDistrictName);
+
+                if (distData) {
+                    distData.wardsData.forEach(w => {
+                        wardMapData[w.normWard] = w;
+                        wardMapCompact[w.compactWard] = w;
+                    });
+                }
 
                 let mapFeatures = masterGeoJSON3.features.filter(f => {
-                    let pName = f.properties.COUNTRY || "";
-                    let dName = f.properties.NL_NAME_1 || "";
-                    return normalizeAdminName(pName) === normSelectedProv && normalizeAdminName(dName) === activeDistrictName;
+                    let pName = f.properties.COUNTRY || f.properties.NAME_1 || "";
+                    let dName = f.properties.NL_NAME_1 || f.properties.NAME_2 || "";
+                    let pMatch = normalizeAdminName(pName) === normSelectedProv || compactAdminKey(pName) === compSelectedProv;
+                    let dMatch = normalizeAdminName(dName) === activeDistrictName || compactAdminKey(dName) === compActiveDist;
+                    return pMatch && dMatch;
                 }).map(f => {
-                    let wName = f.properties.NAME_2 || "Chưa rõ";
-                    let wNorm = normalizeAdminName(wName);
-                    let match = wardMapData[wNorm];
+                    let wName = f.properties.NAME_2 || f.properties.NAME_3 || "Chưa rõ";
+                    let match = wardMapData[normalizeAdminName(wName)] || wardMapCompact[compactAdminKey(wName)];
                     
                     f.properties._mapOrdered = match ? match.ordered : 0; 
+                    f.properties._mapTotalOrdered = match ? match.totalOrdered : 0;
                     f.properties._mapTotalRev = match ? match.totalRev : 0; 
                     f.properties._mapLatestRev = match ? (match.monthRev[latestMonth] || 0) : 0; 
+                    f.properties._monthOrdered = match ? match.monthOrdered : {};
+                    f.properties._monthRev = match ? match.monthRev : {};
+                    f.properties._displayMonths = displayMonths;
                     f.properties._latestMonthLabel = latestMonth;
-                    f.properties._mapLabelName = wName; 
-                    f.properties._mapLabel = `<span style='color:var(--text-muted);'>${langObj.thWard}:</span> <span style='font-size:11px; font-weight:bold;'>${wName}</span>`;
+                    f.properties._mapLabelName = match ? match.wardName : wName; 
+                    f.properties._mapLabel = `<span style='color:var(--text-muted);'>${langObj.thWard}:</span> <span style='font-size:11px; font-weight:bold;'>${f.properties._mapLabelName}</span>`;
                     return f;
                 });
                 renderMapLayer(mapFeatures, 'ward');
             } 
+            // LEVEL 2: DISTRICT VIEW
             else if (selectedProvs.length > 0) {
-                let distMapData = {};
+                let distMapNorm = {};
+                let distMapCompact = {};
                 let normSelectedProvs = selectedProvs.map(normalizeAdminName);
+                let compSelectedProvs = selectedProvs.map(compactAdminKey);
 
-                currentAggregatedData.forEach(d => { if (normSelectedProvs.includes(d.normProv)) distMapData[`${d.normProv}|${d.normDist}`] = d; });
+                currentAggregatedData.forEach(d => {
+                    if (normSelectedProvs.includes(d.normProv) || compSelectedProvs.includes(d.compactProv)) {
+                        distMapNorm[`${d.normProv}|${d.normDist}`] = d;
+                        distMapCompact[`${d.compactProv}|${d.compactDist}`] = d;
+                    }
+                });
 
-                let mapFeatures = districtGeoData.features.filter(f => f.properties.COUNTRY && normSelectedProvs.includes(normalizeAdminName(f.properties.COUNTRY))).map(f => {
-                    let pNorm = normalizeAdminName(f.properties.COUNTRY);
-                    let dName = f.properties.NAME_1 || "Chưa rõ";
-                    let dNorm = normalizeAdminName(dName);
-                    let match = distMapData[`${pNorm}|${dNorm}`];
+                let mapFeatures = districtGeoData.features.filter(f => {
+                    let pRaw = f.properties.COUNTRY || f.properties.NAME_1 || "";
+                    if (!pRaw) return false;
+                    return normSelectedProvs.includes(normalizeAdminName(pRaw)) || compSelectedProvs.includes(compactAdminKey(pRaw));
+                }).map(f => {
+                    let pRaw = f.properties.COUNTRY || f.properties.NAME_1 || "";
+                    let pNorm = normalizeAdminName(pRaw);
+                    let pComp = compactAdminKey(pRaw);
+
+                    // Try all possible GADM property fields for District name
+                    const candidates = [
+                        f.properties.NL_NAME_1,
+                        f.properties.NAME_2,
+                        f.properties.NAME_1,
+                        f.properties.VARNAME_2,
+                        f.properties.VARNAME_1
+                    ].filter(v => v && String(v).trim() !== "" && String(v).trim() !== "NA");
+
+                    let match = null;
+                    let dName = candidates[0] || "Chưa rõ";
+
+                    for (let cand of candidates) {
+                        let cNorm = normalizeAdminName(cand);
+                        let cComp = compactAdminKey(cand);
+                        if (distMapNorm[`${pNorm}|${cNorm}`]) {
+                            match = distMapNorm[`${pNorm}|${cNorm}`];
+                            dName = match.dist;
+                            break;
+                        }
+                        if (distMapCompact[`${pComp}|${cComp}`]) {
+                            match = distMapCompact[`${pComp}|${cComp}`];
+                            dName = match.dist;
+                            break;
+                        }
+                    }
 
                     f.properties._mapOrdered = match ? match.ordered : 0; 
+                    f.properties._mapTotalOrdered = match ? match.totalOrdered : 0;
                     f.properties._mapTotalRev = match ? match.totalRev : 0; 
                     f.properties._mapLatestRev = match ? (match.monthRev[latestMonth] || 0) : 0;
+                    f.properties._monthOrdered = match ? match.monthOrdered : {};
+                    f.properties._monthRev = match ? match.monthRev : {};
+                    f.properties._displayMonths = displayMonths;
                     f.properties._latestMonthLabel = latestMonth;
                     f.properties._mapLabelName = dName;
                     f.properties._mapLabel = `<span style='color:var(--text-muted);'>${langObj.thDist}:</span> <span style='font-size:11px; font-weight:bold;'>${dName}</span>`;
-                    f.properties._normProv = pNorm; 
-                    f.properties._normDist = dNorm; 
+                    f.properties._normProv = match ? match.normProv : pNorm; 
+                    f.properties._normDist = match ? match.normDist : normalizeAdminName(dName); 
                     return f;
                 });
                 renderMapLayer(mapFeatures, 'district');
             } 
+            // LEVEL 1: PROVINCE VIEW
             else {
-                let provAgg = {};
+                let provAggNorm = {};
+                let provAggCompact = {};
+
                 currentAggregatedData.forEach(d => {
-                    if (!provAgg[d.normProv]) provAgg[d.normProv] = { cusSet: new Set(), ordered: 0, totalRev: 0, latestRev: 0, realName: d.prov };
-                    if(d.cusSet) d.cusSet.forEach(c => provAgg[d.normProv].cusSet.add(c));
-                    provAgg[d.normProv].ordered = provAgg[d.normProv].cusSet.size;
-                    provAgg[d.normProv].totalRev += d.totalRev;
-                    provAgg[d.normProv].latestRev += (d.monthRev[latestMonth] || 0);
+                    if (!provAggNorm[d.normProv]) {
+                        provAggNorm[d.normProv] = {
+                            cusSet: new Set(), allCusSet: new Set(),
+                            monthCusSet: {}, monthRev: {},
+                            ordered: 0, totalOrdered: 0, totalRev: 0, latestRev: 0, realName: d.prov
+                        };
+                    }
+                    let pa = provAggNorm[d.normProv];
+                    if (d.cusSet) d.cusSet.forEach(c => pa.cusSet.add(c));
+                    if (d.allCusSet) d.allCusSet.forEach(c => pa.allCusSet.add(c));
+                    displayMonths.forEach(m => {
+                        if (!pa.monthCusSet[m]) pa.monthCusSet[m] = new Set();
+                        if (d.cusOrderedByMonth && d.cusOrderedByMonth[m]) {
+                            d.cusOrderedByMonth[m].forEach(c => pa.monthCusSet[m].add(c));
+                        }
+                        pa.monthRev[m] = (pa.monthRev[m] || 0) + (d.monthRev[m] || 0);
+                    });
+                    pa.ordered = pa.cusSet.size;
+                    pa.totalOrdered = pa.allCusSet.size;
+                    pa.totalRev += d.totalRev;
+                    pa.latestRev += (d.monthRev[latestMonth] || 0);
+
+                    provAggCompact[d.compactProv] = pa;
+                });
+
+                Object.values(provAggNorm).forEach(pa => {
+                    pa.monthOrdered = {};
+                    displayMonths.forEach(m => {
+                        pa.monthOrdered[m] = pa.monthCusSet[m] ? pa.monthCusSet[m].size : 0;
+                    });
                 });
 
                 let mapFeatures = provinceGeoData.features.map(f => {
-                    let pName = f.properties.COUNTRY || "Chưa rõ";
+                    let pName = f.properties.COUNTRY || f.properties.NAME_1 || "Chưa rõ";
                     let pNorm = normalizeAdminName(pName);
-                    let match = provAgg[pNorm];
+                    let pComp = compactAdminKey(pName);
+                    let match = provAggNorm[pNorm] || provAggCompact[pComp];
 
                     f.properties._mapOrdered = match ? match.ordered : 0; 
+                    f.properties._mapTotalOrdered = match ? match.totalOrdered : 0;
                     f.properties._mapTotalRev = match ? match.totalRev : 0;
                     f.properties._mapLatestRev = match ? match.latestRev : 0; 
+                    f.properties._monthOrdered = match ? match.monthOrdered : {};
+                    f.properties._monthRev = match ? match.monthRev : {};
+                    f.properties._displayMonths = displayMonths;
                     f.properties._latestMonthLabel = latestMonth;
                     f.properties._mapLabelName = match ? match.realName : pName; 
                     f.properties._mapLabel = `<span style='color:var(--text-muted);'>${langObj.thProv}:</span> <span style='font-size:11px; font-weight:bold;'>${f.properties._mapLabelName}</span>`;
@@ -933,7 +1335,7 @@
 
         let displayCollection = turf.featureCollection(featuresList);
 
-        let maxRev = Math.max(...featuresList.map(f => f.properties._mapLatestRev));
+        let maxRev = featuresList.length > 0 ? Math.max(...featuresList.map(f => f.properties._mapLatestRev)) : 0;
         if (maxRev <= 0) maxRev = 100000; 
         
         let sampleMonth = featuresList.length > 0 ? featuresList[0].properties._latestMonthLabel : "";
@@ -941,32 +1343,57 @@
 
         let langObj = i18n[curLang];
 
+        const getFeatureStyle = (f) => {
+            let rev = f.properties._mapLatestRev;
+            if (rev > 0) {
+                let ratio = Math.pow(rev / maxRev, 0.5); 
+                let hue = 60 * (1 - ratio);
+                let fillColor = `hsl(${hue}, 100%, 50%)`;
+                return { fillColor: fillColor, weight: 1, opacity: 1, color: '#000000', fillOpacity: 0.75 }; 
+            } else {
+                return { fillColor: 'transparent', weight: 1, opacity: 1, color: '#000000', fillOpacity: 0 }; 
+            }
+        };
+
         geoJsonLayer = L.geoJSON(displayCollection, {
-            style: function (f) { 
-                let rev = f.properties._mapLatestRev;
-                if (rev > 0) {
-                    let ratio = Math.pow(rev / maxRev, 0.5); 
-                    let hue = 60 * (1 - ratio);
-                    let fillColor = `hsl(${hue}, 100%, 50%)`;
-                    return { fillColor: fillColor, weight: 1, opacity: 1, color: '#000000', fillOpacity: 0.75 }; 
-                } else {
-                    return { fillColor: 'transparent', weight: 1, opacity: 1, color: '#000000', fillOpacity: 0 }; 
-                }
-            },
+            style: getFeatureStyle,
             onEachFeature: function (f, layer) { 
-                layer.bindPopup(`<div style="font-size:9px; line-height:1.4;">${f.properties._mapLabel}<hr style="border-color:var(--border-color); margin:4px 0;">${langObj.mapOrdered}: <b style="color:var(--color-primary);">${formatNumber(f.properties._mapOrdered)}</b> CH<br>${langObj.mapDS} ${f.properties._latestMonthLabel}: <b style="color:#059669;">${formatNumber(f.properties._mapLatestRev)}</b><br><span style="color:var(--text-muted); font-size: 8px;">(${langObj.mapTotal}: ${formatNumber(f.properties._mapTotalRev)})</span></div>`); 
+                const infoHtml = buildTooltipHtml(f.properties, langObj);
+
+                // Hover tooltip for ALL levels (Province, District, Ward)
+                layer.bindTooltip(infoHtml, {
+                    sticky: true,
+                    direction: 'auto',
+                    opacity: 0.96,
+                    className: 'map-data-tooltip'
+                });
+
+                // Popup on click (helpful on Ward level & touchscreens)
+                if (level === 'ward') {
+                    layer.bindPopup(infoHtml);
+                }
+
+                layer.on('mouseover', function() {
+                    layer.setStyle({ weight: 2.5, color: '#ea580c' });
+                    if (!L.Browser.ie && !L.Browser.opera && !L.Browser.edge) {
+                        layer.bringToFront();
+                    }
+                });
+                layer.on('mouseout', function() {
+                    geoJsonLayer.resetStyle(layer);
+                });
 
                 let center = turf.centroid(f).geometry.coordinates;
                 let text = String(f.properties._mapLabelName).replace(/(Tỉnh|Thành phố|Quận|Huyện|Thị xã|Phường|Xã)\s+/g, '');
-                let tooltip = L.tooltip({ permanent: true, direction: 'center', className: 'region-label' })
+                let regionLbl = L.tooltip({ permanent: true, direction: 'center', className: 'region-label' })
                                .setContent(text)
                                .setLatLng([center[1], center[0]]);
-                labelGroup.addLayer(tooltip);
+                labelGroup.addLayer(regionLbl);
 
                 layer.on('click', function() {
                     if (level === 'province') {
                         let targetProvNorm = f.properties._normProv;
-                        let foundValue = msProv.options.find(opt => normalizeAdminName(opt) === targetProvNorm);
+                        let foundValue = msProv.options.find(opt => normalizeAdminName(opt) === targetProvNorm || compactAdminKey(opt) === compactAdminKey(targetProvNorm));
                         if (foundValue) {
                             msProv.selected.clear();
                             msProv.selected.add(foundValue);
@@ -975,9 +1402,13 @@
                         }
                     } else if (level === 'district') {
                         let targetDistNorm = f.properties._normDist;
-                        let targetRowIndex = currentAggregatedData.findIndex(d => d.normDist === targetDistNorm);
+                        let targetProvNorm = f.properties._normProv;
+                        let targetRowIndex = currentAggregatedData.findIndex(d => d.normDist === targetDistNorm && d.normProv === targetProvNorm);
+                        if (targetRowIndex === -1) {
+                            targetRowIndex = currentAggregatedData.findIndex(d => d.normDist === targetDistNorm);
+                        }
                         if (targetRowIndex !== -1) {
-                            toggleWards(`dist_${targetRowIndex}`, targetDistNorm);
+                            toggleWards(`dist_${targetRowIndex}`, currentAggregatedData[targetRowIndex].normDist, currentAggregatedData[targetRowIndex].normProv);
                         }
                     }
                 });
